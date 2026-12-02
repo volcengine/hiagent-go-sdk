@@ -27,7 +27,7 @@ func (s *ResourcesService) New(ctx context.Context, params V1ResourceNewParams) 
 		return nil, errors.New("hibot: resource Name is required")
 	}
 	if params.BlobID == "" {
-		return nil, errors.New("hibot: resource BlobID is required (call Uploads.NewBlob first)")
+		return nil, errors.New("hibot: resource BlobID is required (upload with Uploads.UploadFile and pass its FileID)")
 	}
 	body := map[string]any{
 		"Name":   params.Name,

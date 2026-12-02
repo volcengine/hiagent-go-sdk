@@ -94,7 +94,8 @@ func TestChatSupportsFilesAndEmptyContent(t *testing.T) {
 	msg, err := client.V1.Sessions.Chat(context.Background(), "session-1", V1SessionChatParams{
 		AgentID: "agent-1",
 		Files: []V1MessageFile{
-			{Name: "report.pdf", ContentType: "application/pdf", BlobID: "blob-123"},
+			{Name: "report.pdf", ContentType: "application/pdf", FileID: "file-123"},
+			{Name: "legacy.pdf", ContentType: "application/pdf", BlobID: "blob-123"},
 		},
 	})
 	if err != nil {
@@ -104,12 +105,19 @@ func TestChatSupportsFilesAndEmptyContent(t *testing.T) {
 		t.Fatalf("Content = %v, want empty / omitted", got)
 	}
 	files, ok := captured["Files"].([]any)
-	if !ok || len(files) != 1 {
+	if !ok || len(files) != 2 {
 		t.Fatalf("Files missing or wrong type: %#v", captured["Files"])
 	}
 	first := files[0].(map[string]any)
-	if first["Name"] != "report.pdf" || first["ContentType"] != "application/pdf" || first["BlobID"] != "blob-123" {
+	if first["Name"] != "report.pdf" || first["ContentType"] != "application/pdf" || first["FileID"] != "file-123" {
 		t.Fatalf("file payload = %#v", first)
+	}
+	if _, hasBlob := first["BlobID"]; hasBlob {
+		t.Fatalf("FileID payload should omit BlobID: %#v", first)
+	}
+	// Deprecated BlobID is still passed through for older callers.
+	if legacy := files[1].(map[string]any); legacy["BlobID"] != "blob-123" {
+		t.Fatalf("legacy file payload = %#v", legacy)
 	}
 	if msg.Content != "ok" || len(msg.Files) != 1 || msg.Files[0].Name != "out.txt" {
 		t.Fatalf("sync message = %#v", msg)

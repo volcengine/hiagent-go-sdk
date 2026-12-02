@@ -24,6 +24,10 @@ type Config struct {
 	HTTPClient  *http.Client
 }
 
+// workspaceHeader carries the WorkspaceID for requests whose body is not JSON
+// (multipart uploads), where it cannot be injected into the body.
+const workspaceHeader = "X-Top-Workspace-Id"
+
 // Action describes a TOP Action request.
 type Action struct {
 	Service string
@@ -31,6 +35,11 @@ type Action struct {
 	Action  string
 	Body    any
 	Stream  bool
+	// Path is appended to the endpoint path, e.g. "/up" for the UP service or
+	// "/v1/files/upload" for hibot-server file uploads. Empty means root.
+	Path string
+	// WorkspaceHeader sends the client WorkspaceID as X-Top-Workspace-Id.
+	WorkspaceHeader bool
 }
 
 // Client signs, sends, and decodes TOP Action requests.
@@ -115,10 +124,8 @@ func (c *Client) newHTTPRequest(ctx context.Context, req Action, body io.Reader,
 	if err != nil {
 		return nil, fmt.Errorf("hibot: parse endpoint: %w", err)
 	}
-	// TOP 网关上 up 服务挂在子路径 /up，根路径不接受 up 的 Action。
-	// 其他服务（hibot-server / aigw 等）仍通过根路径分发。
-	if req.Service == "up" {
-		u.Path = strings.TrimRight(u.Path, "/") + "/up"
+	if req.Path != "" {
+		u.Path = strings.TrimRight(u.Path, "/") + "/" + strings.TrimLeft(req.Path, "/")
 	}
 	q := u.Query()
 	q.Set("Action", req.Action)
@@ -137,6 +144,9 @@ func (c *Client) newHTTPRequest(ctx context.Context, req Action, body io.Reader,
 	}
 	httpReq.Header.Set("Content-Type", contentType)
 	httpReq.Header.Set("X-Top-Service", req.Service)
+	if req.WorkspaceHeader && c.cfg.WorkspaceID != "" {
+		httpReq.Header.Set(workspaceHeader, c.cfg.WorkspaceID)
+	}
 	if req.Stream {
 		httpReq.Header.Set("Accept", "text/event-stream")
 	}
