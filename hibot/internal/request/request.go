@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/volcengine/hiagent-go-sdk/hibot/internal/response"
 	"github.com/volcengine/volc-sdk-golang/base"
@@ -56,7 +57,7 @@ func (c *Client) DoAction(ctx context.Context, req Action, out any) error {
 	if err != nil {
 		return err
 	}
-	httpReq, err := c.newHTTPRequest(ctx, req, bytes.NewReader(body), "application/json", nil)
+	httpReq, err := c.newHTTPRequest(ctx, req, body, "application/json", nil)
 	if err != nil {
 		return err
 	}
@@ -73,13 +74,11 @@ func (c *Client) DoLongAction(ctx context.Context, req Action, out any) error {
 	if err != nil {
 		return err
 	}
-	httpReq, err := c.newHTTPRequest(ctx, req, bytes.NewReader(body), "application/json", nil)
+	httpReq, err := c.newHTTPRequest(ctx, req, body, "application/json", nil)
 	if err != nil {
 		return err
 	}
-	longClient := *c.cfg.HTTPClient
-	longClient.Timeout = 0
-	resp, err := longClient.Do(httpReq)
+	resp, err := c.untimedClient().Do(httpReq)
 	if err != nil {
 		return err
 	}
@@ -87,12 +86,15 @@ func (c *Client) DoLongAction(ctx context.Context, req Action, out any) error {
 	return decodeResponse(resp, out)
 }
 
-func (c *Client) DoRawAction(ctx context.Context, req Action, body io.Reader, contentType string, query map[string]string, out any) error {
+// DoRawAction sends body as-is (uploads). Like DoLongAction it ignores the
+// HTTPClient timeout, so ctx is the only bound: a fixed 30s would cut off
+// large uploads on slow links.
+func (c *Client) DoRawAction(ctx context.Context, req Action, body []byte, contentType string, query map[string]string, out any) error {
 	httpReq, err := c.newHTTPRequest(ctx, req, body, contentType, query)
 	if err != nil {
 		return err
 	}
-	resp, err := c.cfg.HTTPClient.Do(httpReq)
+	resp, err := c.untimedClient().Do(httpReq)
 	if err != nil {
 		return err
 	}
@@ -106,7 +108,7 @@ func (c *Client) NewStreamRequest(ctx context.Context, req Action) (*http.Reques
 		return nil, err
 	}
 	req.Stream = true
-	return c.newHTTPRequest(ctx, req, bytes.NewReader(body), "application/json", nil)
+	return c.newHTTPRequest(ctx, req, body, "application/json", nil)
 }
 
 func (c *Client) DoStream(ctx context.Context, req Action) (*http.Response, error) {
@@ -114,18 +116,30 @@ func (c *Client) DoStream(ctx context.Context, req Action) (*http.Response, erro
 	if err != nil {
 		return nil, err
 	}
-	streamClient := *c.cfg.HTTPClient
-	streamClient.Timeout = 0
-	return streamClient.Do(httpReq)
+	return c.untimedClient().Do(httpReq)
 }
 
-func (c *Client) newHTTPRequest(ctx context.Context, req Action, body io.Reader, contentType string, query map[string]string) (*http.Request, error) {
+// untimedClient copies the configured HTTPClient without its Timeout, for
+// calls bounded only by ctx (long actions, streams, uploads).
+func (c *Client) untimedClient() *http.Client {
+	client := *c.cfg.HTTPClient
+	client.Timeout = 0
+	return &client
+}
+
+// newHTTPRequest builds and signs the request. It signs body directly with
+// base.GetSignRequest instead of Credentials.Sign, which would read the body
+// into a second copy (and drop read errors) before hashing it.
+func (c *Client) newHTTPRequest(ctx context.Context, req Action, body []byte, contentType string, query map[string]string) (*http.Request, error) {
 	u, err := url.Parse(c.cfg.Endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("hibot: parse endpoint: %w", err)
 	}
 	if req.Path != "" {
 		u.Path = strings.TrimRight(u.Path, "/") + "/" + strings.TrimLeft(req.Path, "/")
+	}
+	if u.Path == "" {
+		u.Path = "/"
 	}
 	q := u.Query()
 	q.Set("Action", req.Action)
@@ -135,7 +149,7 @@ func (c *Client) newHTTPRequest(ctx context.Context, req Action, body io.Reader,
 	}
 	u.RawQuery = q.Encode()
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), body)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -151,13 +165,29 @@ func (c *Client) newHTTPRequest(ctx context.Context, req Action, body io.Reader,
 		httpReq.Header.Set("Accept", "text/event-stream")
 	}
 
-	signer := &base.Credentials{
+	signed := base.GetSignRequest(base.RequestParam{
+		Body:      body,
+		Host:      httpReq.Host,
+		Path:      httpReq.URL.Path,
+		Method:    httpReq.Method,
+		Date:      time.Now().UTC(),
+		QueryList: q,
+		Headers:   httpReq.Header,
+	}, base.Credentials{
 		AccessKeyID:     c.cfg.AccessKey,
 		SecretAccessKey: c.cfg.SecretKey,
 		Region:          c.cfg.Region,
 		Service:         req.Service,
+	})
+	httpReq.Header.Set("Host", signed.Host)
+	httpReq.Header.Set("Content-Type", signed.ContentType)
+	httpReq.Header.Set("X-Date", signed.XDate)
+	httpReq.Header.Set("X-Content-Sha256", signed.XContentSha256)
+	httpReq.Header.Set("Authorization", signed.Authorization)
+	if signed.XSecurityToken != "" {
+		httpReq.Header.Set("X-Security-Token", signed.XSecurityToken)
 	}
-	return signer.Sign(httpReq), nil
+	return httpReq, nil
 }
 
 func (c *Client) marshalActionBody(v any) ([]byte, error) {

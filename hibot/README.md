@@ -228,7 +228,7 @@ msg, err := client.V1.Sessions.Chat(ctx, session.ID, hibot.V1SessionChatParams{
 })
 ```
 
-`V1MessageFile.BlobID` 与 `Uploads.UploadBlob` 已废弃：服务端仍兼容，新代码请改用 `FileID` 与 `UploadFile`。`UploadFile` 会把文件完整读入内存后再签名发送。
+`UploadFile` 使用客户端配置的 `WorkspaceID`（通过 `X-Top-Workspace-Id` 头传递），会把文件完整读入内存后再签名发送，超时只受 `ctx` 控制。旧的 `V1MessageFile.BlobID` 服务端仍兼容。Skill、Resource 示例暂时仍用 `UploadBlob`，待 `UploadFile` 经 TOP 网关验证后再切换。
 
 ## 上传 Skill 并绑定到 Agent
 

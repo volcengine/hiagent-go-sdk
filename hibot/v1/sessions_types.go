@@ -38,7 +38,7 @@ type V1MessageFile struct {
 	Name        string `json:"Name,omitempty"`
 	ContentType string `json:"ContentType,omitempty"`
 	URL         string `json:"URL,omitempty"`
-	// Deprecated: use FileID. 服务端仍兼容旧的 BlobID 字段。
+	// BlobID 是旧的引用方式，服务端仍兼容；Uploads.UploadFile 返回的 FileID 优先。
 	BlobID      string `json:"BlobID,omitempty"`
 	URI         string `json:"URI,omitempty"`
 	StoragePath string `json:"StoragePath,omitempty"`

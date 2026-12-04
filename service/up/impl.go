@@ -20,15 +20,12 @@ const (
 
 // actionURL builds {host}{path}?Action=...&Version=...&<params>, escaping
 // every value so that '&', '+', '#' or spaces in IDs, paths, keys and file
-// names cannot split or inject query parameters.
+// names cannot split or inject query parameters. It sets Action and Version
+// on params itself, so params must be non-nil.
 func (c Client) actionURL(path, action string, params url.Values) string {
-	query := url.Values{}
-	for k, v := range params {
-		query[k] = v
-	}
-	query.Set("Action", action)
-	query.Set("Version", string(types.APIVersion_UP))
-	return c.host + path + "?" + query.Encode()
+	params.Set("Action", action)
+	params.Set("Version", string(types.APIVersion_UP))
+	return c.host + path + "?" + params.Encode()
 }
 
 // UploadRaw ...
@@ -76,7 +73,7 @@ func (c Client) UploadRaw(ctx context.Context, req UploadRawRequest, reader io.R
 
 // Delete ...
 func (c Client) Delete(ctx context.Context, req DeleteRequest) (err error) {
-	var u = c.actionURL(upPath, "Delete", nil)
+	var u = c.actionURL(upPath, "Delete", url.Values{})
 	_, commResp, code, err := c.requester.MakeRequestWithContext(ctx, u, http.MethodPost, req)
 	if err != nil {
 		return

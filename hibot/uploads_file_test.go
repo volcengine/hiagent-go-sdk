@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestUploadFileSendsMultipartToHibotServer(t *testing.T) {
@@ -150,17 +152,72 @@ func TestUploadFileReturnsAPIError(t *testing.T) {
 	}
 }
 
-func TestUploadBlobUsesUpSubPathForCustomServiceName(t *testing.T) {
+// A custom UpService keeps main's addressing: no /up is added, so an Endpoint
+// that already ends in /up is not turned into /up/up.
+func TestUploadBlobKeepsEndpointPathForCustomServiceName(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, endpointPath, wantPath string
+	}{
+		{name: "bare endpoint", endpointPath: "", wantPath: "/"},
+		{name: "endpoint with /up", endpointPath: "/up", wantPath: "/up"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != tc.wantPath {
+					t.Errorf("path = %q, want %q", r.URL.Path, tc.wantPath)
+				}
+				if got := r.Header.Get("X-Top-Service"); got != "private-up" {
+					t.Errorf("X-Top-Service = %q, want private-up", got)
+				}
+				_, _ = fmt.Fprint(w, `{"ResponseMetadata":{"RequestId":"req-1"},"Result":{"BlobID":"blob-1"}}`)
+			}))
+			defer server.Close()
+			client, err := NewClient(Config{
+				Endpoint:    server.URL + tc.endpointPath,
+				AccessKey:   "ak",
+				SecretKey:   "sk",
+				WorkspaceID: "workspace-ops-prod",
+				UpService:   "private-up",
+			})
+			if err != nil {
+				t.Fatalf("new client: %v", err)
+			}
+			if _, err := client.V1.Uploads.UploadBlob(context.Background(), V1UploadBlobParams{Filename: "a.zip"}, strings.NewReader("x")); err != nil {
+				t.Fatalf("upload blob: %v", err)
+			}
+		})
+	}
+}
+
+func TestUploadBlobUsesUpSubPathForDefaultService(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/up" {
 			t.Errorf("path = %q, want /up", r.URL.Path)
 		}
-		if got := r.Header.Get("X-Top-Service"); got != "private-up" {
-			t.Errorf("X-Top-Service = %q, want private-up", got)
-		}
 		_, _ = fmt.Fprint(w, `{"ResponseMetadata":{"RequestId":"req-1"},"Result":{"BlobID":"blob-1"}}`)
+	}))
+	defer server.Close()
+	if _, err := newTestClient(t, server.URL).V1.Uploads.UploadBlob(context.Background(), V1UploadBlobParams{Filename: "a.zip"}, strings.NewReader("x")); err != nil {
+		t.Fatalf("upload blob: %v", err)
+	}
+}
+
+// Uploads are bounded by ctx, not by HTTPClient.Timeout.
+func TestUploadsIgnoreHTTPClientTimeout(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(200 * time.Millisecond)
+		if r.URL.Query().Get("Action") == "UploadBlob" {
+			_, _ = fmt.Fprint(w, `{"ResponseMetadata":{"RequestId":"req-1"},"Result":{"BlobID":"blob-1"}}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"ResponseMetadata":{"RequestId":"req-1"},"Result":{"FileID":"file-1"}}`)
 	}))
 	defer server.Close()
 	client, err := NewClient(Config{
@@ -168,15 +225,74 @@ func TestUploadBlobUsesUpSubPathForCustomServiceName(t *testing.T) {
 		AccessKey:   "ak",
 		SecretKey:   "sk",
 		WorkspaceID: "workspace-ops-prod",
-		UpService:   "private-up",
+		HTTPClient:  &http.Client{Timeout: 50 * time.Millisecond},
 	})
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}
 
+	if _, err := client.V1.Uploads.UploadFile(context.Background(), V1UploadFileParams{Filename: "a.txt"}, strings.NewReader("x")); err != nil {
+		t.Fatalf("upload file: %v", err)
+	}
 	if _, err := client.V1.Uploads.UploadBlob(context.Background(), V1UploadBlobParams{Filename: "a.zip"}, strings.NewReader("x")); err != nil {
 		t.Fatalf("upload blob: %v", err)
 	}
+}
+
+type countingReader struct{ reads atomic.Int32 }
+
+func (r *countingReader) Read(p []byte) (int, error) {
+	r.reads.Add(1)
+	return len(p), nil // endless
+}
+
+func TestUploadsStopReadingWhenContextCancelled(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	client := newTestClient(t, "http://127.0.0.1:1")
+
+	fileBody := &countingReader{}
+	if _, err := client.V1.Uploads.UploadFile(ctx, V1UploadFileParams{Filename: "a.txt"}, fileBody); !errors.Is(err, context.Canceled) {
+		t.Fatalf("UploadFile err = %v, want context.Canceled", err)
+	}
+	blobBody := &countingReader{}
+	if _, err := client.V1.Uploads.UploadBlob(ctx, V1UploadBlobParams{Filename: "a.zip"}, blobBody); !errors.Is(err, context.Canceled) {
+		t.Fatalf("UploadBlob err = %v, want context.Canceled", err)
+	}
+	if n := fileBody.reads.Load() + blobBody.reads.Load(); n != 0 {
+		t.Fatalf("reads = %d, want 0", n)
+	}
+}
+
+// Cancelling mid-upload stops draining the reader instead of reading it all.
+func TestUploadFileStopsReadingOnCancelMidStream(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	body := &cancelAfterReader{cancel: cancel, after: 3}
+	_, err := newTestClient(t, "http://127.0.0.1:1").V1.Uploads.UploadFile(ctx, V1UploadFileParams{Filename: "a.txt"}, body)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if body.reads != 3 {
+		t.Fatalf("reads = %d, want 3", body.reads)
+	}
+}
+
+type cancelAfterReader struct {
+	cancel func()
+	after  int
+	reads  int
+}
+
+func (r *cancelAfterReader) Read(p []byte) (int, error) {
+	r.reads++
+	if r.reads == r.after {
+		r.cancel()
+	}
+	return len(p), nil // endless
 }
 
 type failingReader struct{}
