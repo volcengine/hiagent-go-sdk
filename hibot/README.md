@@ -206,6 +206,30 @@ fmt.Println(final.ID)
 
 如需把整段流累加成最终消息，可直接调用 `stream.Accumulate()`。
 
+## Chat 附带文件
+
+先用 `Uploads.UploadFile` 经 hibot-server 上传（multipart，`/v1/files/upload`），再把返回的 `FileID` 放进 `Files`：
+
+```go
+f, _ := os.Open("./parking.png")
+defer f.Close()
+
+uploaded, err := client.V1.Uploads.UploadFile(ctx, hibot.V1UploadFileParams{
+    Filename:    "parking.png",
+    ContentType: "image/png", // 可选；服务端不推断，只原样回传到 uploaded.ContentType
+}, f)
+
+msg, err := client.V1.Sessions.Chat(ctx, session.ID, hibot.V1SessionChatParams{
+    AgentID: agent.ID,
+    Input:   "识别图中的车位号",
+    Files: []hibot.V1MessageFile{
+        {Name: uploaded.Name, ContentType: uploaded.ContentType, FileID: uploaded.FileID},
+    },
+})
+```
+
+`UploadFile` 使用客户端配置的 `WorkspaceID`（通过 `X-Top-Workspace-Id` 头传递），会把文件完整读入内存后再签名发送，超时只受 `ctx` 控制。旧的 `V1MessageFile.BlobID` 服务端仍兼容。Skill、Resource 示例暂时仍用 `UploadBlob`，待 `UploadFile` 经 TOP 网关验证后再切换。
+
 ## 上传 Skill 并绑定到 Agent
 
 ```go

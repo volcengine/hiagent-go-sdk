@@ -2,10 +2,10 @@ package up
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/textproto"
+	"net/url"
 
 	"github.com/bytedance/sonic"
 
@@ -13,17 +13,31 @@ import (
 	"github.com/volcengine/hiagent-go-sdk/utils"
 )
 
+const (
+	upPath   = "/up"
+	downPath = "/down"
+)
+
+// actionURL builds {host}{path}?Action=...&Version=...&<params>, escaping
+// every value so that '&', '+', '#' or spaces in IDs, paths, keys and file
+// names cannot split or inject query parameters. It sets Action and Version
+// on params itself, so params must be non-nil.
+func (c Client) actionURL(path, action string, params url.Values) string {
+	params.Set("Action", action)
+	params.Set("Version", string(types.APIVersion_UP))
+	return c.host + path + "?" + params.Encode()
+}
+
 // UploadRaw ...
 func (c Client) UploadRaw(ctx context.Context, req UploadRawRequest, reader io.Reader) (resp UploadRawResponse, err error) {
-	var u = fmt.Sprintf("%s/up?Action=UploadRaw&Id=%s&Version=%s",
-		c.host, req.ID, types.APIVersion_UP)
+	params := url.Values{"Id": {req.ID}}
 	if req.Expire != "" {
-		u = fmt.Sprintf("%s/up?Action=UploadRaw&Id=%s&Version=%s&Expire=%s",
-			c.host, req.ID, types.APIVersion_UP, req.Expire)
+		params.Set("Expire", req.Expire)
 	}
 	if req.Filename != nil {
-		u = fmt.Sprintf("%s&Filename=%s", u, *req.Filename)
+		params.Set("Filename", *req.Filename)
 	}
+	var u = c.actionURL(upPath, "UploadRaw", params)
 	var header = make(http.Header)
 	header.Set("X-Content-Sha256", req.Sha256)
 	if req.ContentType == "" {
@@ -59,7 +73,7 @@ func (c Client) UploadRaw(ctx context.Context, req UploadRawRequest, reader io.R
 
 // Delete ...
 func (c Client) Delete(ctx context.Context, req DeleteRequest) (err error) {
-	var u = fmt.Sprintf("%s/up?Action=Delete&Version=%s", c.host, types.APIVersion_UP)
+	var u = c.actionURL(upPath, "Delete", url.Values{})
 	_, commResp, code, err := c.requester.MakeRequestWithContext(ctx, u, http.MethodPost, req)
 	if err != nil {
 		return
@@ -73,7 +87,7 @@ func (c Client) Delete(ctx context.Context, req DeleteRequest) (err error) {
 
 // Download ...
 func (c Client) Download(ctx context.Context, path, key string) (body io.Reader, err error) {
-	var u = fmt.Sprintf("%s/down?Action=Download&Version=%s&Path=%s&Key=%s", c.host, types.APIVersion_UP, path, key)
+	var u = c.actionURL(downPath, "Download", url.Values{"Path": {path}, "Key": {key}})
 	var code int
 	if body, code, err = c.requester.MakeRequestRaw(ctx, u, http.MethodGet, nil); err != nil {
 		return
@@ -98,7 +112,7 @@ func (c Client) Download(ctx context.Context, path, key string) (body io.Reader,
 
 // DownloadKey ...
 func (c Client) DownloadKey(ctx context.Context, path string) (resp DownloadKeyResponse, err error) {
-	var u = fmt.Sprintf("%s/up?Action=DownloadKey&Version=%s&Path=%s", c.host, types.APIVersion_UP, path)
+	var u = c.actionURL(upPath, "DownloadKey", url.Values{"Path": {path}})
 	headers := make(http.Header)
 	headers.Add("Connection", "close")
 	data, commResp, code, err := c.requester.MakeRequestWithContext(ctx, u, http.MethodPost, nil, headers)
