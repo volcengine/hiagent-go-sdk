@@ -19,7 +19,7 @@ type V1ResourceNewParams struct {
 	WorkspaceID string `json:"WorkspaceID,omitempty"`
 	Name        string `json:"Name,omitempty"`
 	Type        string `json:"Type,omitempty"`
-	// BlobID 来自先前 Uploads.NewBlob 上传产物的 ArtifactID/BlobID。
+	// BlobID 填 Uploads.UploadFile 返回的 FileID（即 UP BlobID）。
 	BlobID string `json:"BlobID,omitempty"`
 	// DirectoryID 可选；不传则放在工作空间根目录。
 	DirectoryID string `json:"DirectoryID,omitempty"`

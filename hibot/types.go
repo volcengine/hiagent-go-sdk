@@ -41,6 +41,7 @@ type AgentsService = v1.AgentsService
 type SessionsService = v1.SessionsService
 
 type V1Model = v1.V1Model
+type V1UploadFile = v1.V1UploadFile
 type V1UploadBlob = v1.V1UploadBlob
 type V1Prompt = v1.V1Prompt
 type V1Resource = v1.V1Resource
@@ -55,6 +56,7 @@ type V1MessageFile = v1.V1MessageFile
 type V1ModelGetParams = v1.V1ModelGetParams
 type V1ModelListParams = v1.V1ModelListParams
 type V1ModelList = v1.V1ModelList
+type V1UploadFileParams = v1.V1UploadFileParams
 type V1UploadBlobParams = v1.V1UploadBlobParams
 type V1PromptNewParams = v1.V1PromptNewParams
 type V1ResourceNewParams = v1.V1ResourceNewParams
