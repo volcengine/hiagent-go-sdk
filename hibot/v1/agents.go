@@ -28,6 +28,9 @@ func (s *AgentsService) New(ctx context.Context, params V1AgentNewParams) (*V1Ag
 		"ModelID":     params.Model.ID,
 		"EnvID":       envID,
 	}
+	if params.SkipVersionCreation != nil {
+		body["SkipVersionCreation"] = *params.SkipVersionCreation
+	}
 	if params.System != nil {
 		body["SystemPrompt"] = *params.System
 	}
@@ -118,6 +121,9 @@ func (s *AgentsService) Update(ctx context.Context, params V1AgentUpdateParams) 
 	body := map[string]any{
 		"WorkspaceID": params.WorkspaceID,
 		"AgentID":     params.AgentID,
+	}
+	if params.SkipVersionCreation != nil {
+		body["SkipVersionCreation"] = *params.SkipVersionCreation
 	}
 	if params.Description != nil {
 		body["Description"] = *params.Description

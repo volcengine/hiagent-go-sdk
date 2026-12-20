@@ -12,6 +12,7 @@ export HIBOT_ENDPOINT="https://<top-host>"
 export HIBOT_AK="<access-key>"
 export HIBOT_SK="<secret-key>"
 export HIBOT_WORKSPACE_ID="<workspace-id>"
+export HIBOT_PRODUCT_CODE="<optional-product-code>"
 export HIBOT_MODEL_ID="doubao-seed-2.0-pro-260215" # optional
 ```
 
@@ -52,6 +53,7 @@ export HIBOT_E2E_TOP_HOST="https://<top-host>"
 export HIBOT_E2E_AK="<access-key>"
 export HIBOT_E2E_SK="<secret-key>"
 export HIBOT_E2E_WORKSPACE="<workspace-id>"
+export HIBOT_E2E_PRODUCT_CODE="<optional-product-code>"
 # 可选：HIBOT_E2E_KEEP_AGENT=1 保留 Agent/Resource/Skill，便于事后排障
 go test -run TestRealEnvResourceSkillLoop -count=1 -v ./e2e/...
 ```

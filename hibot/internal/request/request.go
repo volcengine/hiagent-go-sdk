@@ -15,6 +15,8 @@ import (
 	"github.com/volcengine/volc-sdk-golang/base"
 )
 
+const ProductCodeHeader = "X-Trace-Product-Code"
+
 // Config configures the TOP request executor shared by all resource clients.
 type Config struct {
 	Endpoint    string
@@ -22,6 +24,7 @@ type Config struct {
 	SecretKey   string
 	WorkspaceID string
 	Region      string
+	ProductCode string
 	HTTPClient  *http.Client
 }
 
@@ -160,6 +163,9 @@ func (c *Client) newHTTPRequest(ctx context.Context, req Action, body []byte, co
 	httpReq.Header.Set("X-Top-Service", req.Service)
 	if req.WorkspaceHeader && c.cfg.WorkspaceID != "" {
 		httpReq.Header.Set(workspaceHeader, c.cfg.WorkspaceID)
+	}
+	if c.cfg.ProductCode != "" && httpReq.Header.Get(ProductCodeHeader) == "" {
+		httpReq.Header.Set(ProductCodeHeader, c.cfg.ProductCode)
 	}
 	if req.Stream {
 		httpReq.Header.Set("Accept", "text/event-stream")

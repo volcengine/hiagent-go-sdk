@@ -30,13 +30,14 @@ type V1AgentMCPBinding struct {
 }
 
 type V1AgentNewParams struct {
-	WorkspaceID string                            `json:"WorkspaceID,omitempty"`
-	Name        string                            `json:"Name,omitempty"`
-	EnvID       string                            `json:"EnvID,omitempty"`
-	Model       V1ManagedAgentModelConfigParams   `json:"-"`
-	System      *string                           `json:"SystemPrompt,omitempty"`
-	Tools       []V1AgentNewParamsToolUnion       `json:"-"`
-	Resources   []V1ManagedAgentResourceRefParams `json:"-"`
+	SkipVersionCreation *bool                             `json:"SkipVersionCreation,omitempty"`
+	WorkspaceID         string                            `json:"WorkspaceID,omitempty"`
+	Name                string                            `json:"Name,omitempty"`
+	EnvID               string                            `json:"EnvID,omitempty"`
+	Model               V1ManagedAgentModelConfigParams   `json:"-"`
+	System              *string                           `json:"SystemPrompt,omitempty"`
+	Tools               []V1AgentNewParamsToolUnion       `json:"-"`
+	Resources           []V1ManagedAgentResourceRefParams `json:"-"`
 }
 
 type V1AgentNewParamsToolUnion struct {
@@ -70,16 +71,17 @@ type V1AgentBatchGetParams struct {
 }
 
 type V1AgentUpdateParams struct {
-	WorkspaceID    string                            `json:"WorkspaceID,omitempty"`
-	AgentID        string                            `json:"AgentID,omitempty"`
-	Description    *string                           `json:"-"`
-	ModelID        *string                           `json:"-"`
-	EnvID          *string                           `json:"-"`
-	System         *string                           `json:"-"`
-	Skills         []V1ManagedAgentSkillToolParams   `json:"-"`
-	MCPs           []V1ManagedAgentMCPToolParams     `json:"-"`
-	Resources      []V1ManagedAgentResourceRefParams `json:"-"`
-	ResetResources bool                              `json:"-"`
+	SkipVersionCreation *bool                             `json:"SkipVersionCreation,omitempty"`
+	WorkspaceID         string                            `json:"WorkspaceID,omitempty"`
+	AgentID             string                            `json:"AgentID,omitempty"`
+	Description         *string                           `json:"-"`
+	ModelID             *string                           `json:"-"`
+	EnvID               *string                           `json:"-"`
+	System              *string                           `json:"-"`
+	Skills              []V1ManagedAgentSkillToolParams   `json:"-"`
+	MCPs                []V1ManagedAgentMCPToolParams     `json:"-"`
+	Resources           []V1ManagedAgentResourceRefParams `json:"-"`
+	ResetResources      bool                              `json:"-"`
 }
 
 type V1AgentDeleteParams struct {

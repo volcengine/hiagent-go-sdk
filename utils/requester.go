@@ -43,12 +43,14 @@ func (r *Requester) MakeRequestWithContext(ctx context.Context, u string, method
 		}
 	}
 
-	var body io.Reader
-	if body, code, err = r.MakeRequestRaw(ctx, u, method, bytes.NewBuffer(reqBodyBytes), headers...); err != nil {
+	resp, err := r.DoRaw(ctx, u, method, bytes.NewBuffer(reqBodyBytes), headers...)
+	if err != nil {
 		return
 	}
+	defer resp.Body.Close()
+	code = resp.StatusCode
 	var rawRespBody []byte
-	if rawRespBody, err = io.ReadAll(body); err != nil {
+	if rawRespBody, err = io.ReadAll(resp.Body); err != nil {
 		return
 	}
 
@@ -68,14 +70,24 @@ func (r *Requester) MakeRequestWithContext(ctx context.Context, u string, method
 // MakeRequestRaw sign request with ak, sk and send request to iam host
 // Note: public cloud send request to top host
 func (r *Requester) MakeRequestRaw(ctx context.Context, u string, method string, reqBody io.Reader, headers ...http.Header) (body io.Reader, code int, err error) {
+	resp, err := r.DoRaw(ctx, u, method, reqBody, headers...)
+	if err != nil {
+		return nil, 0, err
+	}
+	return resp.Body, resp.StatusCode, nil
+}
+
+// DoRaw signs and sends a request. The caller must close the response body.
+func (r *Requester) DoRaw(ctx context.Context, u string, method string, reqBody io.Reader, headers ...http.Header) (*http.Response, error) {
 	var req *http.Request
+	var err error
 	if method == http.MethodGet {
 		if req, err = http.NewRequestWithContext(ctx, method, u, nil); err != nil {
-			return
+			return nil, err
 		}
 	} else {
 		if req, err = http.NewRequestWithContext(ctx, method, u, reqBody); err != nil {
-			return
+			return nil, err
 		}
 	}
 	if req.Header.Get(textproto.CanonicalMIMEHeaderKey("Content-Type")) == "" {
@@ -98,12 +110,5 @@ func (r *Requester) MakeRequestRaw(ctx context.Context, u string, method string,
 	}
 
 	var c = http.Client{Transport: transport}
-	var resp *http.Response
-	if resp, err = c.Do(req); err != nil {
-		return
-	}
-
-	code = resp.StatusCode
-	body = resp.Body
-	return
+	return c.Do(req)
 }
