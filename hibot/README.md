@@ -47,6 +47,7 @@ client, err := hibot.NewClient(hibot.Config{
     AccessKey:   "<access-key>",
     SecretKey:   "<secret-key>",
     WorkspaceID: "<workspace-id>",
+    ProductCode: "<optional-product-code>",
 })
 if err != nil {
     panic(err)
@@ -60,6 +61,7 @@ if err != nil {
 | `Endpoint` | 是 | TOP 网关地址 |
 | `AccessKey` / `SecretKey` | 是 | TOP AK/SK；服务端凭此解析 TenantID |
 | `WorkspaceID` | 是 | 工作空间 ID；所有资源在此空间隔离 |
+| `ProductCode` | 否 | 产品编码；通过 `X-Trace-Product-Code` Header 传递，缺省时不发送 |
 | `Region` | 否 | 默认 `cn-north-1` |
 | `HTTPClient` | 否 | 自定义 `*http.Client`；默认 30s 超时 |
 | `ServerService` / `ModelService` / `UpService` | 否 | 私有化部署下覆盖 TOP service 名；默认值分别为 `hibot-server` / `aigw` / `up`。Agent / Session / Skill / MCP / Resource / Chat 均使用 `ServerService`；模型相关 Action（`GetModel` / `ListModel` / `ListProvider` / `ListModelProvider` / `GetProvider` / `GetModelProviderCredentialSchema`，API Version `2023-08-01`）通过 `aigw` 路由 |

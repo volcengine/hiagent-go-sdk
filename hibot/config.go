@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/volcengine/hiagent-go-sdk/hibot/internal/request"
 	"github.com/volcengine/hiagent-go-sdk/hibot/internal/version"
@@ -12,6 +13,9 @@ import (
 )
 
 const (
+	// ProductCodeHeader is the TOP header used to select the product context.
+	ProductCodeHeader = request.ProductCodeHeader
+
 	defaultRegion        = version.DefaultRegion
 	defaultServerService = version.ServerService
 	defaultModelService  = version.AIGWService
@@ -29,6 +33,7 @@ type Config struct {
 	SecretKey   string
 	WorkspaceID string
 	Region      string
+	ProductCode string
 
 	HTTPClient *http.Client
 
@@ -44,6 +49,7 @@ func NewClient(cfg Config) (*Client, error) {
 	cfg.SecretKey = cleanString(cfg.SecretKey)
 	cfg.WorkspaceID = cleanString(cfg.WorkspaceID)
 	cfg.Region = cleanString(cfg.Region)
+	cfg.ProductCode = cleanString(cfg.ProductCode)
 	cfg.ServerService = cleanString(cfg.ServerService)
 	cfg.ModelService = cleanString(cfg.ModelService)
 	cfg.UpService = cleanString(cfg.UpService)
@@ -59,6 +65,9 @@ func NewClient(cfg Config) (*Client, error) {
 	}
 	if cfg.WorkspaceID == "" {
 		return nil, errors.New("hibot: workspace id is required")
+	}
+	if strings.IndexFunc(cfg.ProductCode, unicode.IsControl) >= 0 {
+		return nil, errors.New("hibot: product code must not contain HTTP control characters")
 	}
 	if cfg.Region == "" {
 		cfg.Region = defaultRegion
@@ -82,6 +91,7 @@ func NewClient(cfg Config) (*Client, error) {
 		SecretKey:   cfg.SecretKey,
 		WorkspaceID: cfg.WorkspaceID,
 		Region:      cfg.Region,
+		ProductCode: cfg.ProductCode,
 		HTTPClient:  cfg.HTTPClient,
 	})
 	c := &Client{}

@@ -450,6 +450,7 @@ func runRealEnvJourney(t *testing.T, host string) {
 	ak := firstEnv("HIBOT_E2E_AK", "HIBOT_AK")
 	sk := firstEnv("HIBOT_E2E_SK", "HIBOT_SK")
 	workspace := firstEnv("HIBOT_E2E_WORKSPACE", "HIBOT_WORKSPACE_ID")
+	productCode := firstEnv("HIBOT_E2E_PRODUCT_CODE", "HIBOT_PRODUCT_CODE")
 	if ak == "" || sk == "" || workspace == "" {
 		t.Fatalf("real-env journey requires HIBOT_E2E_AK/HIBOT_AK, HIBOT_E2E_SK/HIBOT_SK, and HIBOT_E2E_WORKSPACE/HIBOT_WORKSPACE_ID")
 	}
@@ -461,6 +462,7 @@ func runRealEnvJourney(t *testing.T, host string) {
 		AccessKey:   ak,
 		SecretKey:   sk,
 		WorkspaceID: workspace,
+		ProductCode: productCode,
 	})
 	if err != nil {
 		t.Fatalf("new real-env client: %v", err)
@@ -549,6 +551,7 @@ func TestRealEnvResourceSkillLoop(t *testing.T) {
 	ak := trimEnv("HIBOT_E2E_AK")
 	sk := trimEnv("HIBOT_E2E_SK")
 	workspace := trimEnv("HIBOT_E2E_WORKSPACE")
+	productCode := trimEnv("HIBOT_E2E_PRODUCT_CODE")
 	if ak == "" || sk == "" || workspace == "" {
 		t.Fatalf("real-env loop requires HIBOT_E2E_AK / HIBOT_E2E_SK / HIBOT_E2E_WORKSPACE")
 	}
@@ -560,6 +563,7 @@ func TestRealEnvResourceSkillLoop(t *testing.T) {
 		AccessKey:   ak,
 		SecretKey:   sk,
 		WorkspaceID: workspace,
+		ProductCode: productCode,
 	})
 	if err != nil {
 		t.Fatalf("new real-env client: %v", err)

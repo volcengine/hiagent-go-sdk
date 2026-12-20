@@ -15,6 +15,7 @@ func ClientFromEnv() (*hibot.Client, error) {
 		AccessKey:   EnvOrDefault("HIBOT_AK", os.Getenv("HIBOT_E2E_AK")),
 		SecretKey:   EnvOrDefault("HIBOT_SK", os.Getenv("HIBOT_E2E_SK")),
 		WorkspaceID: EnvOrDefault("HIBOT_WORKSPACE_ID", EnvOrDefault("HIBOT_E2E_WORKSPACE", "workspace-ops-prod")),
+		ProductCode: EnvOrDefault("HIBOT_PRODUCT_CODE", os.Getenv("HIBOT_E2E_PRODUCT_CODE")),
 	})
 }
 
