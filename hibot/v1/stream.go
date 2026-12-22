@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/volcengine/hiagent-go-sdk/hibot/internal/request"
 	"github.com/volcengine/hiagent-go-sdk/hibot/internal/response"
@@ -64,7 +65,7 @@ func (s *SessionsService) ChatStreaming(ctx context.Context, sessionID string, p
 // 在收到批回复前不需要显式审批；流式订阅方仍可通过 SSE approval_request
 // 事件参与人审。
 func (s *SessionsService) chatStream(ctx context.Context, sessionID string, params V1SessionChatParams, autoApproveAll bool) *V1SessionChatStream {
-	stream := &V1SessionChatStream{}
+	stream := &V1SessionChatStream{sessionID: sessionID}
 	body, err := s.chatBody(ctx, sessionID, params)
 	if err != nil {
 		stream.err = err
@@ -148,34 +149,77 @@ type v1SessionChatSyncResponse struct {
 }
 
 type V1SessionChatStream struct {
-	resp    *http.Response
-	decoder *ssestream.Decoder
-	current V1SessionChatEvent
-	final   *V1Message
-	err     error
-	closed  bool
+	resp      *http.Response
+	decoder   *ssestream.Decoder
+	current   V1SessionChatEvent
+	sessionID string
+	runID     string
+	modern    bool
+	items     []chatAnswerItem
+	legacy    strings.Builder
+	final     *V1Message
+	err       error
+	done      bool
+	closed    bool
 }
 
 func (s *V1SessionChatStream) Next() bool {
-	if s.err != nil || s.decoder == nil {
+	if s.done || s.closed || s.err != nil || s.decoder == nil {
 		return false
 	}
 	frame, err := s.decoder.Next()
 	if err != nil {
-		if err != io.EOF {
+		s.done = true
+		switch {
+		case err != io.EOF:
 			s.err = err
+		case s.modern:
+			s.err = fmt.Errorf("hibot: chat stream ended without a root terminal event: %w", io.ErrUnexpectedEOF)
 		}
 		return false
 	}
-	event, err := decodeChatEvent(frame.Event, frame.Data)
-	if err != nil {
-		s.err = err
-		return false
+	event := V1SessionChatEvent{
+		Type: strings.TrimSpace(frame.Event), rawName: frame.Event, rawData: frame.Data, sseID: frame.ID,
+	}
+	var payload map[string]json.RawMessage
+	if frame.Data != "" {
+		if err := json.Unmarshal([]byte(frame.Data), &payload); err != nil {
+			s.err = fmt.Errorf("hibot: decode sse data: %w", err)
+			return false
+		}
+	}
+	if event.Type == "" {
+		_ = json.Unmarshal(payload["method"], &event.Type)
+		if event.Type == "" {
+			_ = json.Unmarshal(payload["type"], &event.Type)
+		}
+	}
+	params, hasParams := payload["params"]
+	gateway := hasParams && (payload["method"] != nil ||
+		strings.Contains(event.Type, "/") || event.Type == "error")
+	if !s.modern && (gateway || strings.HasPrefix(event.Type, "run/") || strings.HasPrefix(event.Type, "item/")) {
+		s.modern = true
+		s.final = nil
+	}
+	if gateway {
+		if err := s.applyModernEvent(&event, params); err != nil {
+			s.err = err
+			return false
+		}
+	} else {
+		decodeLegacyChatEvent(&event, payload)
+		switch event.Type {
+		case V1SessionChatEventFailed:
+			s.fail(event.Error, "unknown error")
+		case V1SessionChatEventDelta:
+			s.legacy.WriteString(event.Delta.Text)
+		case V1SessionChatEventCompleted:
+			if !s.modern && event.Message != nil {
+				s.final = event.Message
+			}
+		}
 	}
 	s.current = event
-	if event.Message != nil {
-		s.final = event.Message
-	}
 	return true
 }
 
@@ -203,77 +247,28 @@ func (s *V1SessionChatStream) FinalMessage() (*V1Message, error) {
 		return nil, s.err
 	}
 	if s.final != nil {
-		return s.final, nil
+		out := *s.final
+		out.Files = append([]V1MessageFile(nil), out.Files...)
+		if !s.modern && out.Content == "" {
+			out.Content = s.legacy.String()
+		}
+		return &out, nil
 	}
-	if s.current.Message != nil {
-		return s.current.Message, nil
+	if !s.modern && s.done && s.legacy.Len() > 0 {
+		return &V1Message{Role: "assistant", Content: s.legacy.String()}, nil
 	}
 	return nil, fmt.Errorf("hibot: final message is not available")
 }
 
-// Accumulate 消费整个流，累加所有 delta.Text，并在 completed 事件到来时
-// 合并服务端返回的最终 Message。返回的 V1Message 的 Content 至少包含
-// 累加后的 delta 文本；若服务端 completed 携带了完整 Content，则采用
-// 服务端版本（视作权威值）。任意 failed 事件会被转化为 error。
+// Accumulate drains the stream and returns the same result as FinalMessage.
 func (s *V1SessionChatStream) Accumulate() (*V1Message, error) {
-	var (
-		buf      []byte
-		finalMsg *V1Message
-	)
 	for s.Next() {
-		event := s.current
-		switch event.Type {
-		case V1SessionChatEventFailed:
-			msg := event.Error.Message
-			if msg == "" {
-				msg = event.Error.Code
-			}
-			if msg == "" {
-				msg = "unknown error"
-			}
-			return nil, fmt.Errorf("hibot: chat failed: %s", msg)
-		case V1SessionChatEventDelta:
-			if event.Delta.Text != "" {
-				buf = append(buf, event.Delta.Text...)
-			}
-		case V1SessionChatEventCompleted:
-			if event.Message != nil {
-				finalMsg = event.Message
-			}
-		}
 	}
-	if err := s.err; err != nil {
-		return nil, err
-	}
-	if finalMsg == nil {
-		finalMsg = s.final
-	}
-	if finalMsg == nil {
-		if len(buf) == 0 {
-			return nil, fmt.Errorf("hibot: final message is not available")
-		}
-		return &V1Message{Role: "assistant", Content: string(buf)}, nil
-	}
-	out := *finalMsg
-	if out.Content == "" && len(buf) > 0 {
-		out.Content = string(buf)
-	}
-	return &out, nil
+	return s.FinalMessage()
 }
 
-func decodeChatEvent(eventName, data string) (V1SessionChatEvent, error) {
-	event := V1SessionChatEvent{Type: normalizeChatEventName(eventName), rawData: data}
-	if data == "" {
-		return event, nil
-	}
-	var payload map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(data), &payload); err != nil {
-		return event, fmt.Errorf("hibot: decode sse data: %w", err)
-	}
-	if rawType, ok := payload["type"]; ok && event.Type == "" {
-		_ = json.Unmarshal(rawType, &event.Type)
-		event.Type = normalizeChatEventName(event.Type)
-	}
+func decodeLegacyChatEvent(event *V1SessionChatEvent, payload map[string]json.RawMessage) {
+	event.Type = normalizeChatEventName(event.Type)
 	if rawRequestID, ok := firstRaw(payload, "request_id", "RequestID", "RequestId"); ok {
 		_ = json.Unmarshal(rawRequestID, &event.RequestID)
 	}
@@ -289,22 +284,7 @@ func decodeChatEvent(eventName, data string) (V1SessionChatEvent, error) {
 	if rawText, ok := firstRaw(payload, "text", "Text", "content", "Content"); ok && event.Delta.Text == "" {
 		_ = json.Unmarshal(rawText, &event.Delta.Text)
 	}
-	if rawErr, ok := firstRaw(payload, "error", "Error"); ok {
-		if err := json.Unmarshal(rawErr, &event.Error); err != nil || event.Error.Message == "" {
-			_ = json.Unmarshal(rawErr, &event.Error.Message)
-		}
-	}
-	if rawCode, ok := firstRaw(payload, "code", "Code", "biz_code", "BizCode"); ok && event.Error.Code == "" {
-		if err := json.Unmarshal(rawCode, &event.Error.Code); err != nil {
-			var codeNumber json.Number
-			if err := json.Unmarshal(rawCode, &codeNumber); err == nil {
-				event.Error.Code = codeNumber.String()
-			}
-		}
-	}
-	if rawMessage, ok := firstRaw(payload, "message", "Message", "reason", "Reason", "detail", "Detail"); ok && event.Error.Message == "" {
-		_ = json.Unmarshal(rawMessage, &event.Error.Message)
-	}
+	event.Error = decodeChatError(payload)
 	if rawMessage, ok := firstRaw(payload, "message", "Message"); ok {
 		var msg V1Message
 		if err := json.Unmarshal(rawMessage, &msg); err == nil {
@@ -323,7 +303,37 @@ func decodeChatEvent(eventName, data string) (V1SessionChatEvent, error) {
 			event.Message = &msg
 		}
 	}
-	return event, nil
+}
+
+func decodeChatError(payload map[string]json.RawMessage) V1SessionChatError {
+	var out V1SessionChatError
+	if raw, ok := firstRaw(payload, "error", "Error"); ok {
+		if err := json.Unmarshal(raw, &out); err != nil || out.Message == "" {
+			_ = json.Unmarshal(raw, &out.Message)
+		}
+	}
+	if raw, ok := firstRaw(payload, "code", "Code", "biz_code", "BizCode"); ok && out.Code == "" {
+		if err := json.Unmarshal(raw, &out.Code); err != nil {
+			var number json.Number
+			if err := json.Unmarshal(raw, &number); err == nil {
+				out.Code = number.String()
+			}
+		}
+	}
+	if raw, ok := firstRaw(payload, "message", "Message", "failureMessage", "reason", "Reason", "detail", "Detail"); ok && out.Message == "" {
+		_ = json.Unmarshal(raw, &out.Message)
+	}
+	return out
+}
+
+func (s *V1SessionChatStream) fail(detail V1SessionChatError, fallback string) {
+	switch {
+	case detail.Message != "":
+		fallback = detail.Message
+	case detail.Code != "":
+		fallback = detail.Code
+	}
+	s.err = fmt.Errorf("hibot: chat failed: %s", fallback)
 }
 
 func normalizeChatEventName(name string) string {
