@@ -92,8 +92,19 @@ type V1SessionChatEvent struct {
 	Delta     V1SessionTextDelta `json:"delta,omitempty"`
 	Error     V1SessionChatError `json:"error,omitempty"`
 	Message   *V1Message         `json:"message,omitempty"`
+	rawName   string
 	rawData   string
+	sseID     string
 }
+
+// RawEventName returns the original SSE event field before normalization.
+func (e V1SessionChatEvent) RawEventName() string { return e.rawName }
+
+// RawData returns the SSE data lines joined by newlines, before JSON decoding.
+func (e V1SessionChatEvent) RawData() string { return e.rawData }
+
+// SSEID returns the ID on this frame, or an empty string if it carried none.
+func (e V1SessionChatEvent) SSEID() string { return e.sseID }
 
 type V1SessionTextDelta struct {
 	Text string `json:"text,omitempty"`

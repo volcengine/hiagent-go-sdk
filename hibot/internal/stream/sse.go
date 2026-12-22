@@ -10,6 +10,7 @@ import (
 type Frame struct {
 	Event string
 	Data  string
+	ID    string
 }
 
 // Decoder reads text/event-stream frames.
@@ -36,6 +37,7 @@ func (d *Decoder) Next() (Frame, error) {
 		line = strings.TrimRight(line, "\r\n")
 		if line == "" {
 			if frame.Event == "" && len(data) == 0 {
+				frame.ID = ""
 				continue
 			}
 			frame.Data = strings.Join(data, "\n")
@@ -44,12 +46,17 @@ func (d *Decoder) Next() (Frame, error) {
 		if strings.HasPrefix(line, ":") {
 			continue
 		}
-		if value, ok := strings.CutPrefix(line, "event:"); ok {
-			frame.Event = strings.TrimSpace(value)
-			continue
-		}
-		if value, ok := strings.CutPrefix(line, "data:"); ok {
-			data = append(data, strings.TrimSpace(value))
+		field, value, _ := strings.Cut(line, ":")
+		value = strings.TrimPrefix(value, " ")
+		switch field {
+		case "event":
+			frame.Event = value
+		case "data":
+			data = append(data, value)
+		case "id":
+			if !strings.ContainsRune(value, '\x00') {
+				frame.ID = value
+			}
 		}
 	}
 }

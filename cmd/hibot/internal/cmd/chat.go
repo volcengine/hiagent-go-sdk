@@ -145,42 +145,44 @@ func uploadChatFiles(ctx context.Context, client *hibot.Client, paths []string) 
 	return files, nil
 }
 
-// runStreamingChat consumes the stream and writes delta text to w. completed
-// triggers `\n[completed message_id=...]`; failed becomes an error. Other
-// events are silenced unless verbose=true.
+// runStreamingChat writes deltas as they arrive and uses the SDK's final result.
 func runStreamingChat(s *hibot.V1SessionChatStream, w io.Writer, verbose bool) error {
-	completedPrinted := false
+	var deltas strings.Builder
+	var completed bool
 	for s.Next() {
 		event := s.Current()
 		switch event.Type {
 		case hibot.V1SessionChatEventDelta:
 			if event.Delta.Text != "" {
-				_, _ = io.WriteString(w, event.Delta.Text)
+				if _, err := io.WriteString(w, event.Delta.Text); err != nil {
+					return err
+				}
+				deltas.WriteString(event.Delta.Text)
 			}
 		case hibot.V1SessionChatEventCompleted:
-			if event.Message == nil {
-				if verbose {
-					fmt.Fprintf(w, "\n[event:%s]\n", event.Type)
-				}
-				continue
+			if event.Message != nil {
+				completed = true
 			}
-			if completedPrinted {
-				continue
-			}
-			completedPrinted = true
-			id := event.Message.ID
-			fmt.Fprintf(w, "\n[completed message_id=%s]\n", id)
 		case hibot.V1SessionChatEventFailed:
-			msg := event.Error.Message
-			if msg == "" {
-				msg = event.Error.Code
-			}
-			return fmt.Errorf("chat failed: %s", msg)
 		default:
 			if verbose && event.Type != "" {
-				fmt.Fprintf(w, "\n[event:%s]\n", event.Type)
+				if _, err := fmt.Fprintf(w, "\n[event:%s]\n", event.Type); err != nil {
+					return err
+				}
 			}
 		}
 	}
-	return s.Err()
+	final, err := s.FinalMessage()
+	if err != nil {
+		return err
+	}
+	if suffix, ok := strings.CutPrefix(final.Content, deltas.String()); ok && suffix != "" {
+		if _, err := io.WriteString(w, suffix); err != nil {
+			return err
+		}
+	}
+	if completed {
+		_, err = fmt.Fprintf(w, "\n[completed message_id=%s]\n", final.ID)
+	}
+	return err
 }
